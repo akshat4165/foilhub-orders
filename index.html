@@ -50,15 +50,35 @@ textarea { display:block; resize:none; overflow:hidden; }
 footer { position:fixed; left:0; right:0; bottom:0; background:var(--bg); border-top:1px solid var(--line); padding:10px 16px calc(env(safe-area-inset-bottom) + 10px); }
 footer > div { max-width:488px; margin:0 auto; text-align:center; }
 #problem { margin:0 0 8px; font-size:15px; color:var(--soft); }
-#share { width:100%; min-height:52px; border-radius:26px; background:var(--share); color:#fff; font-weight:600; }
 #share:disabled { opacity:.4; }
-#photo { position:fixed; inset:0; z-index:2; background:var(--bg); overflow:auto; padding:calc(env(safe-area-inset-top) + 12px) 16px 24px; text-align:center; }
-#photo img { width:100%; max-width:400px; }
+#editing { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:-6px 0 12px; font-size:15px; color:var(--soft); }
+#editing button { flex:none; }
+.panel { position:fixed; inset:0; z-index:2; background:var(--bg); overflow:auto; overscroll-behavior:contain; padding:calc(env(safe-area-inset-top) + 14px) 16px calc(env(safe-area-inset-bottom) + 24px); }
+.panel > div { max-width:488px; margin:0 auto; }
+.bar { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:14px; }
+.primary { width:100%; min-height:52px; border-radius:26px; background:var(--share); color:#fff; font-weight:600; }
+#photo { z-index:3; }
+#photo img { display:block; width:100%; max-width:400px; margin:0 auto 18px; }
+#photo .bar.actions { margin:8px 0 0; }
+.danger { color:#c62828; }
+@media (prefers-color-scheme: dark) { .danger { color:#ff7b72; } }
+#newOrder { margin-bottom:18px; }
+#search { background:var(--card); border-radius:12px; padding:10px 14px; margin-bottom:18px; }
+#orderList { padding:0 16px; }
+.order { display:block; width:100%; text-align:left; color:var(--text); padding:11px 0; border-top:1px solid var(--line); }
+.order:first-child { border-top:0; }
+.order > b, .order > span { display:flex; justify-content:space-between; gap:12px; }
+.order b { font-weight:600; overflow-wrap:anywhere; }
+.order b i { font-style:normal; flex:none; }
+.order > span { font-size:15px; color:var(--soft); }
+.order em { font-style:normal; }
+#noOrders { color:var(--soft); text-align:center; }
 </style>
 </head>
 <body>
 <main>
-  <header><h1>Foil Hub Pvt Ltd</h1><button id="new" type="button">New order</button></header>
+  <header><h1>Foil Hub Pvt Ltd</h1><button id="showOrders" type="button">Orders</button></header>
+  <div id="editing" hidden><span>Editing a saved order</span><button id="stopEditing" type="button">New order</button></div>
 
   <section>
     <div class="row date"><label for="date">Date</label><span id="dateText"></span><input id="date" type="date" required></div>
@@ -89,14 +109,24 @@ footer > div { max-width:488px; margin:0 auto; text-align:center; }
 
 <footer><div>
   <p id="problem" role="status"></p>
-  <button id="share" type="button">Share to WhatsApp</button>
+  <button id="share" class="primary" type="button">Share to WhatsApp</button>
 </div></footer>
 
-<div id="photo" hidden>
-  <button id="closePhoto" type="button">Close</button>
-  <p>Press and hold the photo to save or share it.</p>
+<div id="orders" class="panel" role="dialog" aria-label="Orders" hidden><div>
+  <div class="bar"><h1>Orders</h1><button id="closeOrders" type="button">Close</button></div>
+  <button id="newOrder" class="primary" type="button">New order</button>
+  <input id="search" type="search" placeholder="Search party or date" aria-label="Search orders" autocomplete="off" autocorrect="off">
+  <section id="orderList"></section>
+  <p id="noOrders"></p>
+</div></div>
+
+<div id="photo" class="panel" role="dialog" aria-label="Order invoice" hidden><div>
+  <div class="bar"><button id="closePhoto" type="button">Close</button></div>
+  <p id="photoHelp" hidden>Press and hold the photo to save or share it.</p>
   <img alt="Order invoice">
-</div>
+  <button id="reshare" class="primary" type="button">Share to WhatsApp</button>
+  <div class="bar actions"><button id="editOrder" type="button">Edit order</button><button id="deleteOrder" class="danger" type="button">Delete</button></div>
+</div></div>
 
 <script>
 'use strict';
@@ -113,6 +143,8 @@ const load = (name, fallback) => {
 };
 const saved = load('saved', { parties: [], brokers: [], terms: [] });
 const store = () => localStorage.setItem('saved', JSON.stringify(saved));
+let orders = load('orders', []);   // every order shared, newest first
+const storeOrders = () => localStorage.setItem('orders', JSON.stringify(orders));
 const findParty = name => saved.parties.find(p => key(p.name) === key(name));
 
 function saveParty(name, address) {
@@ -136,6 +168,7 @@ const removers = {
 };
 
 // ---- Current order ----
+let orderId = null;        // set while the form holds an order that is already in Orders
 let owner = null;          // saved party the address belongs to; locks it behind the pencil
 let editingAddress = false;
 let open = null;           // combobox whose list is showing
@@ -145,20 +178,22 @@ const today = () => {
   const d = new Date();
   return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
 };
-const dateText = () => $('date').value.split('-').reverse().join('/');
-const number = id => {
-  const n = parseFloat($(id).value);
+const num = text => {
+  const n = parseFloat(text);
   return Number.isFinite(n) ? n : null;
 };
-const total = () => {
-  const q = number('quantity'), c = number('challans');
+/** The order as typed in the form. */
+const readForm = () => ({ date: $('date').value, ...Object.fromEntries(FIELDS.map(f => [f, $(f).value.trim()])) });
+const dateText = o => o.date.split('-').reverse().join('/');
+const total = o => {
+  const q = num(o.quantity), c = num(o.challans);
   return q === null || c === null ? null : Number((q * c).toFixed(6));
 };
-function problem() {
-  if (!$('party').value.trim()) return 'Enter the party name to share';
-  if (!(number('quantity') > 0)) return 'Enter the quantity to share';
-  if (!(number('challans') > 0)) return 'Enter the number of challans to share';
-  if (number('discount') > 100) return 'Discount cannot be more than 100%';
+function problem(o) {
+  if (!o.party) return 'Enter the party name to share';
+  if (!(num(o.quantity) > 0)) return 'Enter the quantity to share';
+  if (!(num(o.challans) > 0)) return 'Enter the number of challans to share';
+  if (num(o.discount) > 100) return 'Discount cannot be more than 100%';
   return '';
 }
 function clean(text, decimals) {
@@ -271,16 +306,16 @@ function render() {
   const a = $('address');
   a.style.height = 'auto';
   a.style.height = a.scrollHeight + 'px';
-  $('dateText').textContent = dateText();
-  $('total').textContent = total() === null ? '–' : fmt(total()) + ' mtr';
-  $('problem').textContent = problem();
-  $('problem').hidden = !problem();
-  $('share').disabled = !!problem();
-  $('new').disabled = FIELDS.every(f => !$(f).value.trim());
-  $('new').style.opacity = $('new').disabled ? .4 : 1;
+  const o = readForm(), missing = problem(o);
+  $('dateText').textContent = dateText(o);
+  $('total').textContent = total(o) === null ? '–' : fmt(total(o)) + ' mtr';
+  $('problem').textContent = missing;
+  $('problem').hidden = !missing;
+  $('share').disabled = !!missing;
+  $('editing').hidden = !orderId;
   // iPhone may close the app while WhatsApp is open, so the order in progress is kept.
   localStorage.setItem('draft', JSON.stringify({
-    day: today(), date: $('date').value, owner, values: Object.fromEntries(FIELDS.map(f => [f, $(f).value]))
+    day: today(), date: $('date').value, owner, orderId, values: Object.fromEntries(FIELDS.map(f => [f, $(f).value]))
   }));
 }
 for (const id of ['quantity', 'challans', 'discount']) {
@@ -292,16 +327,25 @@ $('date').addEventListener('change', () => { if (!$('date').value) $('date').val
 document.addEventListener('click', e => {
   if (open && e.target.isConnected && !e.target.closest('.combo') && !e.target.closest('#edit')) { open = null; render(); }
 });
-$('new').onclick = () => {
-  if (!confirm('Clear this order and start a new one?')) return;
-  FIELDS.forEach(f => { $(f).value = ''; });
-  $('date').value = today();
-  owner = null; editingAddress = false; open = null;
+function fillForm(order) {
+  FIELDS.forEach(f => { $(f).value = order ? order[f] : ''; });
+  $('date').value = order ? order.date : today();
+  orderId = order ? order.id : null;
+  const party = order && findParty(order.party);
+  owner = party && order.address && key(party.address) === key(order.address) ? key(order.party) : null;
+  editingAddress = false; open = null;
   render();
-};
+  scrollTo(0, 0);
+}
+/** True when nothing typed would be lost, or the user agrees to lose it. */
+function canLeaveForm() {
+  const now = readForm(), was = orders.find(o => o.id === orderId);
+  const changed = was ? ['date', ...FIELDS].some(f => now[f] !== was[f]) : FIELDS.some(f => now[f]);
+  return !changed || confirm('The order on screen has not been shared. Clear it?');
+}
 
 // ---- Invoice photo ----
-function drawInvoice() {
+function drawInvoice(o) {
   const W = 400, S = 3, PAD = 24, LABEL = 136, SANS = 'system-ui, -apple-system, sans-serif';
   const canvas = document.createElement('canvas');
   let c = canvas.getContext('2d');
@@ -322,12 +366,12 @@ function drawInvoice() {
     }
     return lines;
   };
-  const unit = (id, suffix) => number(id) === null ? '' : fmt(number(id)) + suffix;
+  const unit = (value, suffix) => num(value) === null ? '' : fmt(num(value)) + suffix;
   const rows = [
-    ['Date', dateText()], ['Party name', $('party').value], ['Quantity', unit('quantity', ' mtr')],
-    ['No. of challan', unit('challans', '')], ['Total', fmt(total()) + ' mtr', true],
-    ['Delivery address', $('address').value], ['Broker', $('broker').value],
-    ['Discount', unit('discount', '%')], ['Payment terms', $('terms').value]
+    ['Date', dateText(o)], ['Party name', o.party], ['Quantity', unit(o.quantity, ' mtr')],
+    ['No. of challan', unit(o.challans, '')], ['Total', fmt(total(o)) + ' mtr', true],
+    ['Delivery address', o.address], ['Broker', o.broker],
+    ['Discount', unit(o.discount, '%')], ['Payment terms', o.terms]
   ].filter(r => r[1].trim());
   c.font = `600 17px ${SANS}`;
   for (const r of rows) r.lines = r[2] ? [r[1]] : wrap(r[1], W - PAD * 2 - LABEL);
@@ -363,33 +407,98 @@ function drawInvoice() {
   });
   return canvas.toDataURL('image/jpeg', 0.95);
 }
-function showPhoto(url) {
-  document.querySelector('#photo img').src = url;
-  $('photo').hidden = false;
+/** Opens the share menu. Gives true once shared, false if closed without sharing. */
+async function sharePhoto(order) {
+  // Built without waiting, because iPhone only opens the share menu straight after a tap.
+  const url = drawInvoice(order);
+  const bytes = Uint8Array.from(atob(url.split(',')[1]), ch => ch.charCodeAt(0));
+  const file = new File([bytes], 'Foil Hub Order.jpg', { type: 'image/jpeg' });
+  try {
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      await navigator.share({ files: [file] });
+      return true;
+    }
+  } catch (e) {
+    if (e.name === 'AbortError') return false;
+  }
+  viewOrder(order, true);
+  return false;
 }
-$('closePhoto').onclick = () => { $('photo').hidden = true; };
 
 $('share').onclick = async () => {
   open = null;
-  const party = $('party').value, address = $('address').value;
-  if (address.trim() || !findParty(party)) saveParty(party, address);
-  addTo(saved.brokers, $('broker').value);
-  addTo(saved.terms, $('terms').value);
+  const order = { id: orderId || Date.now().toString(36), ...readForm() };
+  const was = orders.find(o => o.id === order.id);
+  // An old order keeps its own address without undoing a newer one saved for the party.
+  const sameAddress = was && key(was.party) === key(order.party) && was.address === order.address;
+  if (!findParty(order.party) || order.address && !sameAddress) saveParty(order.party, order.address);
+  addTo(saved.brokers, order.broker);
+  addTo(saved.terms, order.terms);
   store();
+  const at = orders.findIndex(o => o.id === order.id);
+  if (at < 0) orders.unshift(order); else orders[at] = order;
+  storeOrders();
+  orderId = order.id;
   editingAddress = false;
-  owner = address.trim() ? key(party) : null;
+  owner = order.address ? key(order.party) : null;
   render();
+  // Once sent, the form is cleared so the next order cannot overwrite this one.
+  if (await sharePhoto(order) && orderId === order.id) fillForm(null);
+};
 
-  // Built without waiting, because iPhone only opens the share menu straight after a tap.
-  const url = drawInvoice();
-  const bytes = Uint8Array.from(atob(url.split(',')[1]), ch => ch.charCodeAt(0));
-  const file = new File([bytes], 'Foil Hub Order.jpg', { type: 'image/jpeg' });
-  if (!navigator.canShare || !navigator.canShare({ files: [file] })) return showPhoto(url);
-  try {
-    await navigator.share({ files: [file] });
-  } catch (e) {
-    if (e.name !== 'AbortError') showPhoto(url);
-  }
+// ---- Orders ----
+let viewing = null;
+function viewOrder(order, help = false) {
+  viewing = order;
+  document.querySelector('#photo img').src = drawInvoice(order);
+  $('photoHelp').hidden = !help;
+  $('photo').hidden = false;
+  $('photo').scrollTop = 0;
+}
+function renderOrders() {
+  const words = key($('search').value);
+  const shown = orders.filter(o => key(o.party + ' ' + dateText(o)).includes(words))
+    .sort((a, b) => b.date.localeCompare(a.date));
+  $('orderList').hidden = !shown.length;
+  $('search').hidden = !orders.length;
+  $('noOrders').textContent = shown.length ? '' : orders.length ? 'No orders match.' : 'Orders appear here after you share them.';
+  $('orderList').replaceChildren(...shown.map(o => {
+    const row = document.createElement('button');
+    row.type = 'button'; row.className = 'order';
+    const line = (tag, left, right, end) => {
+      const el = document.createElement(tag), a = document.createElement('span'), b = document.createElement(end);
+      a.textContent = left; b.textContent = right;
+      a.style.cssText = 'font:inherit;color:inherit;display:block';
+      el.append(a, b); return el;
+    };
+    row.append(line('b', o.party, fmt(total(o)) + ' mtr', 'i'),
+               line('span', dateText(o), `${fmt(num(o.quantity))} × ${fmt(num(o.challans))}`, 'em'));
+    row.onclick = () => viewOrder(o);
+    return row;
+  }));
+}
+$('search').oninput = renderOrders;
+$('showOrders').onclick = () => { open = null; render(); $('search').value = ''; renderOrders(); $('orders').hidden = false; };
+$('closeOrders').onclick = () => { $('orders').hidden = true; };
+$('newOrder').onclick = $('stopEditing').onclick = () => {
+  if (!canLeaveForm()) return;
+  fillForm(null);
+  $('orders').hidden = true;
+};
+$('closePhoto').onclick = () => { $('photo').hidden = true; };
+$('reshare').onclick = () => sharePhoto(viewing);
+$('editOrder').onclick = () => {
+  if (orderId !== viewing.id && !canLeaveForm()) return;
+  if (orderId !== viewing.id) fillForm(viewing);
+  $('photo').hidden = $('orders').hidden = true;
+};
+$('deleteOrder').onclick = () => {
+  if (!confirm(`Delete this order for ${viewing.party}? This cannot be undone.`)) return;
+  orders = orders.filter(o => o.id !== viewing.id);
+  storeOrders();
+  if (orderId === viewing.id) fillForm(null);
+  $('photo').hidden = true;
+  renderOrders();
 };
 
 // ---- Start ----
@@ -398,6 +507,7 @@ $('date').value = draft && draft.day === today() && draft.date || today();
 if (draft) {
   FIELDS.forEach(f => { $(f).value = draft.values[f] || ''; });
   owner = draft.owner;
+  orderId = orders.some(o => o.id === draft.orderId) ? draft.orderId : null;
 }
 render();
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
