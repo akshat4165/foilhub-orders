@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Foil Hub">
+<meta name="format-detection" content="telephone=no">
+<title>Foil Hub</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<style>
+:root { color-scheme: light dark; --bg:#f2f2f7; --card:#fff; --text:#111; --soft:#66666c; --line:#dcdce1; --link:#0066cc; --share:#0c7566; }
+@media (prefers-color-scheme: dark) { :root { --bg:#000; --card:#1c1c1e; --text:#f5f5f7; --soft:#a0a0a8; --line:#3a3a3d; --link:#5eb0ff; } }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+[hidden] { display: none !important; }
+body { margin:0; background:var(--bg); color:var(--text); font:17px/1.35 system-ui, -apple-system, sans-serif; }
+main { max-width:520px; margin:0 auto; padding:calc(env(safe-area-inset-top) + 14px) 16px calc(env(safe-area-inset-bottom) + 130px); }
+header { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:14px; }
+h1 { font-size:27px; margin:0; letter-spacing:-.3px; }
+button { font:inherit; color:var(--link); background:none; border:0; padding:0; min-height:44px; cursor:pointer; }
+button:focus-visible, input:focus-visible, textarea:focus-visible { outline:2px solid var(--link); outline-offset:2px; border-radius:6px; }
+section { background:var(--card); border-radius:16px; padding:0 16px; margin-bottom:18px; }
+.row { position:relative; display:flex; align-items:center; gap:10px; min-height:52px; border-top:1px solid var(--line); }
+section > :first-child, section > :first-child > .row, [data-field=address] > .row { border-top:0; }
+.row > label { flex:none; }
+.stack { flex:1; min-width:0; padding:9px 0; }
+.stack label { display:block; font-size:15px; color:var(--soft); }
+input, textarea { font:inherit; color:inherit; background:none; border:0; border-radius:0; padding:4px 0; margin:0; width:100%; outline-offset:0; }
+textarea { display:block; resize:none; overflow:hidden; }
+::placeholder { color:var(--soft); opacity:.75; }
+.num { flex:1; min-width:0; text-align:right; min-height:44px; }
+.unit { color:var(--soft); }
+.total { font-weight:600; justify-content:space-between; }
+.total output { font-size:21px; font-weight:700; }
+.icon { flex:none; width:44px; display:grid; place-items:center; }
+.icon svg { width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+.open .chev svg { transform:rotate(180deg); }
+.list { max-height:264px; overflow-y:auto; }
+.item { display:flex; border-top:1px solid var(--line); }
+.item .pick { flex:1; min-width:0; text-align:left; color:var(--text); padding:10px 0 10px 12px; overflow-wrap:anywhere; }
+.item .drop { width:44px; color:var(--soft); }
+.date { justify-content:space-between; }
+.date span { color:var(--link); }
+.date input { position:absolute; inset:0; width:100%; height:100%; opacity:0; }
+.date input::-webkit-calendar-picker-indicator { position:absolute; inset:0; width:100%; height:100%; }
+#lockedText { margin:0; padding:4px 0; white-space:pre-wrap; overflow-wrap:anywhere; }
+#saveAddress { width:100%; text-align:left; border-top:1px solid var(--line); }
+footer { position:fixed; left:0; right:0; bottom:0; background:var(--bg); border-top:1px solid var(--line); padding:10px 16px calc(env(safe-area-inset-bottom) + 10px); }
+footer > div { max-width:488px; margin:0 auto; text-align:center; }
+#problem { margin:0 0 8px; font-size:15px; color:var(--soft); }
+#share { width:100%; min-height:52px; border-radius:26px; background:var(--share); color:#fff; font-weight:600; }
+#share:disabled { opacity:.4; }
+#photo { position:fixed; inset:0; z-index:2; background:var(--bg); overflow:auto; padding:calc(env(safe-area-inset-top) + 12px) 16px 24px; text-align:center; }
+#photo img { width:100%; max-width:400px; }
+</style>
+</head>
+<body>
+<main>
+  <header><h1>Foil Hub Pvt Ltd</h1><button id="new" type="button">New order</button></header>
+
+  <section>
+    <div class="row date"><label for="date">Date</label><span id="dateText"></span><input id="date" type="date" required></div>
+    <div class="combo" data-field="party" data-label="Party name"></div>
+  </section>
+
+  <section>
+    <div class="row"><label for="quantity">Quantity</label><input class="num" id="quantity" inputmode="decimal" autocomplete="off" placeholder="0"><span class="unit">mtr</span></div>
+    <div class="row"><label for="challans">No. of challan</label><input class="num" id="challans" inputmode="numeric" autocomplete="off" placeholder="0"></div>
+    <div class="row total"><span>Total</span><output id="total"></output></div>
+  </section>
+
+  <section>
+    <div class="row" id="locked" hidden>
+      <div class="stack"><label>Delivery address</label><p id="lockedText"></p></div>
+      <button class="icon" id="edit" type="button" aria-label="Edit delivery address"><svg viewBox="0 0 24 24"><path d="M4 20l1-5L16 4l4 4L9 19z"/></svg></button>
+    </div>
+    <div class="combo" data-field="address" data-label="Delivery address"></div>
+    <button id="saveAddress" type="button" hidden></button>
+  </section>
+
+  <section>
+    <div class="combo" data-field="broker" data-label="Broker"></div>
+    <div class="row"><label for="discount">Discount</label><input class="num" id="discount" inputmode="decimal" autocomplete="off" placeholder="0"><span class="unit">%</span></div>
+    <div class="combo" data-field="terms" data-label="Payment terms"></div>
+  </section>
+</main>
+
+<footer><div>
+  <p id="problem" role="status"></p>
+  <button id="share" type="button">Share to WhatsApp</button>
+</div></footer>
+
+<div id="photo" hidden>
+  <button id="closePhoto" type="button">Close</button>
+  <p>Press and hold the photo to save or share it.</p>
+  <img alt="Order invoice">
+</div>
+
+<script>
+'use strict';
+const COMPANY = 'Foil Hub Pvt Ltd';
+const FIELDS = ['party', 'quantity', 'challans', 'address', 'broker', 'discount', 'terms'];
+const $ = id => document.getElementById(id);
+const key = s => s.trim().split(/\s+/).join(' ').toLowerCase();
+const fmt = n => n.toLocaleString('en-IN', { maximumFractionDigits: 6 });
+const sorted = list => list.sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
+
+// ---- What the phone remembers ----
+const load = (name, fallback) => {
+  try { return JSON.parse(localStorage.getItem(name)) || fallback; } catch { return fallback; }
+};
+const saved = load('saved', { parties: [], brokers: [], terms: [] });
+const store = () => localStorage.setItem('saved', JSON.stringify(saved));
+const findParty = name => saved.parties.find(p => key(p.name) === key(name));
+
+function saveParty(name, address) {
+  const party = findParty(name);
+  if (party) party.address = address.trim();
+  else saved.parties.push({ name: name.trim(), address: address.trim() });
+}
+function addTo(list, value) {
+  if (value.trim() && !list.some(v => key(v) === key(value))) list.push(value.trim());
+}
+const lists = {
+  party: () => sorted(saved.parties.map(p => p.name)),
+  address: () => sorted([...new Map(saved.parties.filter(p => p.address).map(p => [key(p.address), p.address])).values()]),
+  broker: () => sorted([...saved.brokers]),
+  terms: () => sorted([...saved.terms])
+};
+const removers = {
+  party: v => { saved.parties = saved.parties.filter(p => key(p.name) !== key(v)); },
+  broker: v => { saved.brokers = saved.brokers.filter(b => key(b) !== key(v)); },
+  terms: v => { saved.terms = saved.terms.filter(t => key(t) !== key(v)); }
+};
+
+// ---- Current order ----
+let owner = null;          // saved party the address belongs to; locks it behind the pencil
+let editingAddress = false;
+let open = null;           // combobox whose list is showing
+let filtering = false;     // typing narrows the list; the arrow shows everything
+
+const today = () => {
+  const d = new Date();
+  return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
+};
+const dateText = () => $('date').value.split('-').reverse().join('/');
+const number = id => {
+  const n = parseFloat($(id).value);
+  return Number.isFinite(n) ? n : null;
+};
+const total = () => {
+  const q = number('quantity'), c = number('challans');
+  return q === null || c === null ? null : Number((q * c).toFixed(6));
+};
+function problem() {
+  if (!$('party').value.trim()) return 'Enter the party name to share';
+  if (!(number('quantity') > 0)) return 'Enter the quantity to share';
+  if (!(number('challans') > 0)) return 'Enter the number of challans to share';
+  if (number('discount') > 100) return 'Discount cannot be more than 100%';
+  return '';
+}
+function clean(text, decimals) {
+  if ((1.5).toLocaleString().includes(',')) text = text.replace(/,/g, '.');
+  text = text.replace(/[^\d.]/g, '');
+  const [whole, ...rest] = text.split('.');
+  return (decimals && rest.length ? whole + '.' + rest.join('') : whole).slice(0, 10);
+}
+
+// ---- Comboboxes ----
+const CHEVRON = '<svg viewBox="0 0 24 24"><path d="M5 9l7 7 7-7"/></svg>';
+const CROSS = '<svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg>';
+for (const box of document.querySelectorAll('.combo')) {
+  const field = box.dataset.field, label = box.dataset.label;
+  box.innerHTML = `<div class="row"><div class="stack"><label for="${field}">${label}</label>` +
+    (field === 'address' ? `<textarea id="address" rows="1" autocapitalize="words"></textarea>`
+                         : `<input id="${field}" autocomplete="off" autocorrect="off" spellcheck="false" autocapitalize="words" enterkeyhint="done">`) +
+    `</div><button class="icon chev" type="button" aria-label="Saved list for ${label}">${CHEVRON}</button></div><div class="list" hidden></div>`;
+  const input = $(field);
+  input.addEventListener('focus', () => { open = field; filtering = true; render(); });
+  input.addEventListener('input', () => { open = field; filtering = true; });
+  input.addEventListener('keydown', e => { if (e.key === 'Enter' && field !== 'address') input.blur(); });
+  // Keeps the field focused during a tap, so the list is not redrawn under the finger.
+  box.querySelector('.list').addEventListener('mousedown', e => e.preventDefault());
+  box.querySelector('.chev').addEventListener('click', () => {
+    open = open === field ? null : field;
+    filtering = false;
+    render();
+  });
+}
+function renderCombo(box) {
+  const field = box.dataset.field, all = lists[field](), text = key($(field).value);
+  const isOpen = open === field;
+  $(field).placeholder = all.length ? 'Type or choose' : 'Type here';
+  box.classList.toggle('open', isOpen);
+  box.querySelector('.chev').hidden = !all.length;
+  const list = box.querySelector('.list');
+  const shown = !isOpen ? [] : filtering && text ? all.filter(v => key(v).includes(text) && key(v) !== text) : all;
+  list.hidden = !shown.length;
+  list.replaceChildren(...shown.map(value => {
+    const row = document.createElement('div');
+    row.className = 'item';
+    const pick = document.createElement('button');
+    pick.type = 'button'; pick.className = 'pick'; pick.textContent = value;
+    pick.onclick = () => {
+      $(field).value = value;
+      open = null;
+      if (field === 'party') { partyChanged(); resolveParty(); }
+      $(field).blur();
+      render();
+    };
+    row.append(pick);
+    if (removers[field]) {
+      const drop = document.createElement('button');
+      drop.type = 'button'; drop.className = 'icon drop'; drop.innerHTML = CROSS;
+      drop.setAttribute('aria-label', 'Remove ' + value);
+      drop.onclick = () => {
+        if (confirm(`Remove "${value}" from the saved list?`)) { removers[field](value); store(); render(); }
+      };
+      row.append(drop);
+    }
+    return row;
+  }));
+}
+
+// ---- Party and address ----
+function partyChanged() {
+  if (owner && owner !== key($('party').value)) {
+    $('address').value = '';
+    owner = null;
+    editingAddress = false;
+  }
+}
+function resolveParty() {
+  const party = findParty($('party').value);
+  if (!party || !party.address || owner === key(party.name)) return false;
+  $('party').value = party.name;
+  $('address').value = party.address;
+  owner = key(party.name);
+  editingAddress = false;
+  return true;
+}
+$('party').addEventListener('input', partyChanged);
+$('party').addEventListener('change', () => { if (resolveParty()) render(); });
+$('edit').onclick = () => {
+  editingAddress = true;
+  render();
+  const a = $('address');
+  a.focus();
+  a.setSelectionRange(a.value.length, a.value.length);
+};
+$('saveAddress').onclick = () => {
+  saveParty($('party').value, $('address').value);
+  store();
+  editingAddress = false;
+  open = null;
+  if (!$('address').value.trim()) owner = null;
+  render();
+};
+
+// ---- Screen ----
+function render() {
+  document.querySelectorAll('.combo').forEach(renderCombo);
+  const locked = owner !== null && !editingAddress;
+  $('locked').hidden = !locked;
+  document.querySelector('[data-field=address]').hidden = locked;
+  $('lockedText').textContent = $('address').value;
+  $('saveAddress').hidden = !(owner && editingAddress);
+  $('saveAddress').textContent = 'Save address for ' + $('party').value.trim();
+  const a = $('address');
+  a.style.height = 'auto';
+  a.style.height = a.scrollHeight + 'px';
+  $('dateText').textContent = dateText();
+  $('total').textContent = total() === null ? '–' : fmt(total()) + ' mtr';
+  $('problem').textContent = problem();
+  $('problem').hidden = !problem();
+  $('share').disabled = !!problem();
+  $('new').disabled = FIELDS.every(f => !$(f).value.trim());
+  $('new').style.opacity = $('new').disabled ? .4 : 1;
+  // iPhone may close the app while WhatsApp is open, so the order in progress is kept.
+  localStorage.setItem('draft', JSON.stringify({
+    day: today(), date: $('date').value, owner, values: Object.fromEntries(FIELDS.map(f => [f, $(f).value]))
+  }));
+}
+for (const id of ['quantity', 'challans', 'discount']) {
+  $(id).addEventListener('input', () => { $(id).value = clean($(id).value, id !== 'challans'); });
+  $(id).addEventListener('focus', () => { open = null; render(); });
+}
+document.querySelector('main').addEventListener('input', render);
+$('date').addEventListener('change', () => { if (!$('date').value) $('date').value = today(); render(); });
+document.addEventListener('click', e => {
+  if (open && e.target.isConnected && !e.target.closest('.combo') && !e.target.closest('#edit')) { open = null; render(); }
+});
+$('new').onclick = () => {
+  if (!confirm('Clear this order and start a new one?')) return;
+  FIELDS.forEach(f => { $(f).value = ''; });
+  $('date').value = today();
+  owner = null; editingAddress = false; open = null;
+  render();
+};
+
+// ---- Invoice photo ----
+function drawInvoice() {
+  const W = 400, S = 3, PAD = 24, LABEL = 136, SANS = 'system-ui, -apple-system, sans-serif';
+  const canvas = document.createElement('canvas');
+  let c = canvas.getContext('2d');
+  const wrap = (text, width) => {
+    const lines = [];
+    for (const paragraph of text.trim().split('\n')) {
+      let line = '';
+      for (let word of paragraph.split(/\s+/)) {
+        if (line && c.measureText(line + ' ' + word).width > width) { lines.push(line); line = ''; }
+        while (c.measureText(word).width > width) {
+          let n = word.length;
+          while (n > 1 && c.measureText(word.slice(0, n)).width > width) n--;
+          lines.push(word.slice(0, n)); word = word.slice(n);
+        }
+        line = line ? line + ' ' + word : word;
+      }
+      if (line) lines.push(line);
+    }
+    return lines;
+  };
+  const unit = (id, suffix) => number(id) === null ? '' : fmt(number(id)) + suffix;
+  const rows = [
+    ['Date', dateText()], ['Party name', $('party').value], ['Quantity', unit('quantity', ' mtr')],
+    ['No. of challan', unit('challans', '')], ['Total', fmt(total()) + ' mtr', true],
+    ['Delivery address', $('address').value], ['Broker', $('broker').value],
+    ['Discount', unit('discount', '%')], ['Payment terms', $('terms').value]
+  ].filter(r => r[1].trim());
+  c.font = `600 17px ${SANS}`;
+  for (const r of rows) r.lines = r[2] ? [r[1]] : wrap(r[1], W - PAD * 2 - LABEL);
+  const height = r => r[2] ? 74 : r.lines.length * 21 + 23;
+  const TOP = 116;
+  canvas.width = W * S;
+  canvas.height = (TOP + 12 + rows.reduce((h, r) => h + height(r), 0) + 14) * S;
+  c.scale(S, S);
+  c.fillStyle = '#fff'; c.fillRect(0, 0, W, canvas.height);
+  c.fillStyle = '#172645'; c.fillRect(0, 0, W, 112);
+  c.fillStyle = '#c7944a'; c.fillRect(0, 112, W, 4);
+  c.textAlign = 'center';
+  c.fillStyle = '#fff'; c.font = '700 31px ui-serif, "New York", Georgia, serif'; c.fillText(COMPANY, W / 2, 55);
+  c.fillStyle = '#d1d4da'; c.font = `500 15px ${SANS}`; c.fillText('Order Invoice', W / 2, 83);
+  let y = TOP + 12;
+  rows.forEach((r, i) => {
+    if (r[2]) {
+      c.fillStyle = '#f6eee3'; c.beginPath(); c.roundRect(PAD, y + 8, W - PAD * 2, 56, 8); c.fill();
+      c.fillStyle = '#172645';
+      c.textAlign = 'left'; c.font = `600 17px ${SANS}`; c.fillText(r[0], PAD + 14, y + 44);
+      c.textAlign = 'right';
+      let size = 24;
+      do c.font = `700 ${size--}px ${SANS}`; while (size > 12 && c.measureText(r[1]).width > 260);
+      c.fillText(r[1], W - PAD - 14, y + 44);
+    } else {
+      c.textAlign = 'left';
+      c.fillStyle = '#616161'; c.font = `400 15px ${SANS}`; c.fillText(r[0], PAD, y + 27);
+      c.fillStyle = '#141414'; c.font = `600 17px ${SANS}`;
+      r.lines.forEach((line, n) => c.fillText(line, PAD + LABEL, y + 27 + n * 21));
+      if (i < rows.length - 1) { c.fillStyle = '#e0e0e0'; c.fillRect(PAD, y + height(r) - 1, W - PAD * 2, 1); }
+    }
+    y += height(r);
+  });
+  return canvas.toDataURL('image/jpeg', 0.95);
+}
+function showPhoto(url) {
+  document.querySelector('#photo img').src = url;
+  $('photo').hidden = false;
+}
+$('closePhoto').onclick = () => { $('photo').hidden = true; };
+
+$('share').onclick = async () => {
+  open = null;
+  const party = $('party').value, address = $('address').value;
+  if (address.trim() || !findParty(party)) saveParty(party, address);
+  addTo(saved.brokers, $('broker').value);
+  addTo(saved.terms, $('terms').value);
+  store();
+  editingAddress = false;
+  owner = address.trim() ? key(party) : null;
+  render();
+
+  // Built without waiting, because iPhone only opens the share menu straight after a tap.
+  const url = drawInvoice();
+  const bytes = Uint8Array.from(atob(url.split(',')[1]), ch => ch.charCodeAt(0));
+  const file = new File([bytes], 'Foil Hub Order.jpg', { type: 'image/jpeg' });
+  if (!navigator.canShare || !navigator.canShare({ files: [file] })) return showPhoto(url);
+  try {
+    await navigator.share({ files: [file] });
+  } catch (e) {
+    if (e.name !== 'AbortError') showPhoto(url);
+  }
+};
+
+// ---- Start ----
+const draft = load('draft', null);
+$('date').value = draft && draft.day === today() && draft.date || today();
+if (draft) {
+  FIELDS.forEach(f => { $(f).value = draft.values[f] || ''; });
+  owner = draft.owner;
+}
+render();
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>
